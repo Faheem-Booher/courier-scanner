@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#7A1C24">
+<title>Guftagu Publications Scanner</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+body{background:#F8F9FA;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.mar{background:#7A1C24}.mart{color:#7A1C24}
+.btn{border-radius:14px;padding:14px 12px;font-weight:600;min-height:52px}
+.inp{width:100%;border:2px solid #e5e7eb;border-radius:12px;padding:12px;font-size:17px;background:#fff}
+.inp:focus{outline:none;border-color:#7A1C24}
+.card{background:#fff;border-radius:18px;box-shadow:0 1px 4px rgba(0,0,0,.08);padding:16px}
+#printArea{display:none}
+@media print{
+ #app,#scanModal,#toast{display:none!important}
+ #printArea{display:block!important;color:#000;background:#fff;font-family:Arial,sans-serif}
+ #printArea table{width:100%;border-collapse:collapse;margin-top:12px}
+ #printArea th,#printArea td{border:1px solid #000;padding:6px;font-size:12px;text-align:left}
+ body{background:#fff}
+}
+</style>
+</head>
+<body>
+<div id="app" class="max-w-xl mx-auto p-3 pb-24">
+
+ <div class="mar text-white rounded-2xl p-4 mb-3">
+  <div class="text-xl font-bold">Guftagu Publications Scanner</div>
+  <div id="secWarn" class="hidden mt-2 text-sm bg-yellow-100 text-yellow-900 rounded-lg p-2"></div>
+ </div>
+
+ <!-- Date bar -->
+ <div class="card mb-3">
+  <div class="flex items-center justify-between">
+   <div id="dateLabel" class="font-bold mart"></div>
+   <span id="countBadge" class="mar text-white text-sm font-bold rounded-full px-3 py-1">0</span>
+  </div>
+  <div class="flex gap-2 mt-3">
+   <button class="btn bg-gray-200 w-14" onclick="shiftDay(-1)">&lt;</button>
+   <input id="datePick" type="date" class="inp" onchange="setDate(this.value)">
+   <button class="btn bg-gray-200 w-14" onclick="shiftDay(1)">&gt;</button>
+   <button class="btn mar text-white" onclick="setDate(ymd(new Date()))">Today</button>
+  </div>
+ </div>
+
+ <!-- Scan form -->
+ <div class="card mb-3">
+  <div id="editBanner" class="hidden bg-yellow-100 text-yellow-900 rounded-lg p-2 mb-3 text-sm">Editing a record. <button class="underline font-bold" onclick="resetForm()">Cancel</button></div>
+
+  <label class="font-semibold text-sm">Step 1: VPL Number</label>
+  <div class="flex gap-2 mt-1 mb-2">
+   <input id="vpl" class="inp uppercase" placeholder="VPL08692592" oninput="onVplType()">
+   <button class="btn mar text-white" onclick="openScan('vpl')">Scan</button>
+  </div>
+
+  <label class="font-semibold text-sm">Step 2: Order Number</label>
+  <div class="flex gap-2 mt-1">
+   <input id="ord" class="inp uppercase" placeholder="G426131">
+   <button id="btnOrd" class="btn mar text-white" onclick="openScan('ord')">Scan</button>
+  </div>
+  <label class="flex items-center gap-2 text-sm mt-2 text-gray-600"><input type="checkbox" id="override" onchange="lockCheck()"> Unlock Step 2 without VPL (manual override)</label>
+
+  <div class="grid grid-cols-2 gap-2 mt-3">
+   <div><label class="text-sm font-semibold">Expected Amount (Rs.)</label><input id="amt" type="number" inputmode="numeric" class="inp" placeholder="1565"></div>
+   <div><label class="text-sm font-semibold">Delivery Charges (Rs.)</label><input id="del" type="number" inputmode="numeric" class="inp" placeholder="160"></div>
+  </div>
+  <label class="text-sm font-semibold block mt-2">Notes (optional)</label>
+  <input id="notes" class="inp" placeholder="Short note">
+
+  <button id="saveBtn" class="btn mar text-white w-full mt-3 text-lg" onclick="saveRecord()">Save Record</button>
+ </div>
+
+ <!-- List -->
+ <div class="card mb-3">
+  <div class="font-bold mart mb-2">Parcels on this date</div>
+  <div id="list" class="divide-y"></div>
+ </div>
+
+ <!-- Export -->
+ <div class="card">
+  <div class="font-bold mart mb-2">Print &amp; Export</div>
+  <div class="grid grid-cols-2 gap-2">
+   <button class="btn bg-gray-800 text-white" onclick="printList()">Print List</button>
+   <button class="btn bg-green-700 text-white" onclick="exportDay()">Export Day .xlsx</button>
+  </div>
+  <label class="btn mar text-white w-full mt-2 block text-center cursor-pointer">Append to Master Excel
+   <input type="file" accept=".xlsx" class="hidden" onchange="appendMaster(this)">
+  </label>
+  <div class="grid grid-cols-2 gap-2 mt-2">
+   <button class="btn bg-gray-200" onclick="backup()">Backup JSON</button>
+   <label class="btn bg-gray-200 text-center cursor-pointer">Restore JSON<input type="file" accept=".json" class="hidden" onchange="restore(this)"></label>
+  </div>
+ </div>
+</div>
+
+<!-- Scanner modal -->
+<div id="scanModal" class="hidden fixed inset-0 bg-black z-50 flex-col">
+ <div class="mar text-white p-3 flex justify-between items-center">
+  <div id="scanTitle" class="font-bold"></div>
+  <button class="font-bold text-2xl px-3" onclick="closeScan()">&times;</button>
+ </div>
+ <div id="reader" class="flex-1 w-full"></div>
+ <div id="scanHint" class="text-white text-center text-sm p-2"></div>
+ <div class="p-3 flex gap-2">
+  <button id="torchBtn" class="btn bg-yellow-400 flex-1" onclick="toggleTorch()">Torch</button>
+  <button class="btn bg-white flex-1" onclick="closeScan()">Close</button>
+ </div>
+</div>
+
+<div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-gray-900 text-white rounded-xl px-4 py-3 text-sm hidden z-[60] max-w-[90%] text-center"></div>
+<div id="printArea"></div>
+
+<script>
+// ---------- Helpers ----------
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const parseYmd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const nowTime=()=>new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+const VPL_RE=/^(VPL|RGL)[A-Z0-9]{5,12}$/i;           // 8-15 chars
+const ORD_RE=/^(G-?\d+|\d+)$/i;                       // G426131, G-426919, 426131
+let records=[],selDate=ymd(new Date()),editId=null;
+try{records=JSON.parse(localStorage.getItem('gp_records')||'[]')}catch(e){records=[]}
+const store=()=>{try{localStorage.setItem('gp_records',JSON.stringify(records))}catch(e){toast('Storage full or blocked!')}};
+
+let toastT;
+function toast(m,ms=2200){const t=$('toast');t.textContent=m;t.classList.remove('hidden');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add('hidden'),ms)}
+
+// ---------- Sound + vibrate ----------
+let AC;
+function beep(freq=1200,dur=0.15,times=1){
+  try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();
+    for(let i=0;i<times;i++){const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=freq;o.connect(g);g.connect(AC.destination);
+      const s=AC.currentTime+i*(dur+0.08);g.gain.setValueAtTime(0.3,s);o.start(s);o.stop(s+dur);}}catch(e){}
+  if(navigator.vibrate)navigator.vibrate(times>1?[100,60,100]:120);
+}
+
+// ---------- Date nav ----------
+function setDate(v){if(!v)return;selDate=v;render()}
+function shiftDay(n){const d=parseYmd(selDate);d.setDate(d.getDate()+n);setDate(ymd(d))}
+
+// ---------- Form ----------
+function lockCheck(){
+  const open=$('vpl').value.trim()!==''||$('override').checked;
+  $('btnOrd').disabled=!open;$('btnOrd').style.opacity=open?1:.4;
+}
+function onVplType(){lockCheck()}
+function resetForm(){
+  editId=null;$('vpl').value='';$('ord').value='';$('amt').value='';$('notes').value='';
+  $('del').value=localStorage.getItem('gp_del')||'';
+  $('override').checked=false;$('editBanner').classList.add('hidden');$('saveBtn').textContent='Save Record';lockCheck();
+}
+function saveRecord(){
+  const vpl=$('vpl').value.trim().toUpperCase(),ord=$('ord').value.trim().toUpperCase();
+  if(!VPL_RE.test(vpl)){toast('VPL must start with VPL or RGL (8-15 characters)');return}
+  if(ord&&!ORD_RE.test(ord)){toast('Order number looks wrong (example: G426131)');return}
+  const dup=records.find(r=>r.vpl===vpl&&r.id!==editId);
+  if(dup&&!confirm('VPL '+vpl+' is already saved on '+dup.date+'. Save again?'))return;
+  const data={vpl,order:ord,amt:$('amt').value,del:$('del').value,notes:$('notes').value.trim()};
+  if(data.del)localStorage.setItem('gp_del',data.del);
+  if(editId){Object.assign(records.find(r=>r.id===editId),data)}
+  else records.push({id:Date.now()+Math.random(),date:selDate,time:nowTime(),...data});
+  store();beep(1500,.1,2);toast('Saved');resetForm();render();
+}
+function editRec(id){
+  const r=records.find(x=>x.id===id);if(!r)return;
+  editId=id;$('vpl').value=r.vpl;$('ord').value=r.order;$('amt').value=r.amt;$('del').value=r.del;$('notes').value=r.notes;
+  $('editBanner').classList.remove('hidden');$('saveBtn').textContent='Update Record';lockCheck();scrollTo({top:0,behavior:'smooth'});
+}
+function delRec(id){if(!confirm('Delete this parcel?'))return;records=records.filter(r=>r.id!==id);store();render()}
+
+// ---------- Render ----------
+const dayRecs=()=>records.filter(r=>r.date===selDate);
+function render(){
+  const d=parseYmd(selDate);
+  $('dateLabel').textContent=d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  $('datePick').value=selDate;
+  const L=dayRecs();$('countBadge').textContent=L.length+' parcels';
+  $('list').innerHTML=L.length?L.map((r,i)=>`<div class="py-3 flex items-start gap-2">
+   <div class="mar text-white rounded-full w-8 h-8 flex items-center justify-center text-sm shrink-0">${i+1}</div>
+   <div class="flex-1 min-w-0 text-sm">
+    <div class="font-bold">${esc(r.vpl)}</div>
+    <div class="text-gray-600">Order: ${esc(r.order||'-')} | Rs. ${esc(r.amt||'-')} | ${esc(r.time)}</div>
+    ${r.notes?`<div class="text-gray-500 italic">${esc(r.notes)}</div>`:''}
+   </div>
+   <button class="text-blue-700 font-semibold px-2 py-1" onclick="editRec(${r.id})">Edit</button>
+   <button class="text-red-700 font-semibold px-2 py-1" onclick="delRec(${r.id})">Delete</button>
+  </div>`).join(''):'<div class="text-gray-500 py-4 text-center">No parcels scanned on this date.</div>';
+}
+
+// ---------- Scanner ----------
+let qr=null,scanMode=null,torchOn=false,lastWarn=0,busy=false;
+async function openScan(mode){
+  if(mode==='ord'&&!$('vpl').value.trim()&&!$('override').checked){toast('Scan or type the VPL number first');return}
+  if(!window.Html5Qrcode){toast('Scanner library not loaded. Check internet.');return}
+  scanMode=mode;busy=false;torchOn=false;
+  $('scanModal').classList.remove('hidden');$('scanModal').classList.add('flex');
+  $('scanTitle').textContent=mode==='vpl'?'Scan VPL Barcode (VPL / RGL)':'Scan Order QR Code';
+  $('scanHint').textContent=mode==='vpl'?'Point at the long barcode on the Post Office slip':'Point at the QR code on the parcel label';
+  const F=Html5QrcodeSupportedFormats;
+  qr=new Html5Qrcode('reader',{verbose:false,
+    formatsToSupport:mode==='vpl'?[F.CODE_128,F.CODE_39,F.EAN_13,F.ITF,F.QR_CODE]:[F.QR_CODE],
+    experimentalFeatures:{useBarCodeDetectorIfSupported:true}});
+  const cfg={fps:10,qrbox:mode==='vpl'?{width:300,height:110}:{width:250,height:250}};
+  try{await qr.start({facingMode:'environment'},cfg,onScan,()=>{})}
+  catch(e){
+    closeScan();
+    alert('Camera could not start.\n\n- Allow camera permission in the browser.\n- Camera does NOT work when the file is opened as file:// on most phones. Open this page over HTTPS (for example Netlify Drop or GitHub Pages) or use http://localhost.\n\nYou can still type the numbers by hand.');
+  }
+}
+function onScan(text){
+  if(busy)return;
+  const t=String(text).trim().toUpperCase().replace(/\s+/g,'');
+  if(scanMode==='vpl'){
+    if(!VPL_RE.test(t)){ if(Date.now()-lastWarn>2500){lastWarn=Date.now();toast('Wrong code detected, please point at VPL barcode')} return }
+    busy=true;
+    const dup=records.find(r=>r.vpl===t&&r.id!==editId);
+    $('vpl').value=t;lockCheck();beep(1400,.15,1);
+    if(dup)toast('Warning: '+t+' was already scanned on '+dup.date,3500);
+    closeScan().then(()=>{$('ord').focus()});
+  }else{
+    if(/^(VPL|RGL)/.test(t)||!ORD_RE.test(t)){ if(Date.now()-lastWarn>2500){lastWarn=Date.now();toast('Not an order code, please point at the QR code')} return }
+    busy=true;$('ord').value=t;beep(900,.2,2);
+    closeScan().then(()=>{$('amt').focus()});
+  }
+}
+async function closeScan(){
+  try{if(qr){if(qr.isScanning)await qr.stop();qr.clear()}}catch(e){}
+  qr=null;$('scanModal').classList.add('hidden');$('scanModal').classList.remove('flex');
+}
+async function toggleTorch(){
+  try{const tf=qr.getRunningTrackCameraCapabilities().torchFeature();
+    if(!tf.isSupported()){toast('Torch not supported on this camera');return}
+    torchOn=!torchOn;await tf.apply(torchOn);
+  }catch(e){toast('Torch not supported on this device')}
+}
+
+// ---------- Print ----------
+function printList(){
+  const L=dayRecs();if(!L.length){toast('No parcels to print');return}
+  const d=parseYmd(selDate).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  $('printArea').innerHTML=`<h2 style="margin:0">Guftagu Publications - Pakistan Post Parcel Dispatch List</h2>
+  <p style="margin:6px 0">Date: <b>${esc(d)}</b> &nbsp;&nbsp; Total Parcels: <b>${L.length}</b></p>
+  <table><thead><tr><th>Sr #</th><th>VPL Number</th><th>Order Number</th><th>Expected Amount (Rs.)</th><th>Time</th><th>Remarks</th></tr></thead><tbody>
+  ${L.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.vpl)}</td><td>${esc(r.order)}</td><td>${esc(r.amt)}</td><td>${esc(r.time)}</td><td>${esc(r.notes)}</td></tr>`).join('')}
+  </tbody></table>
+  <div style="margin-top:40px;border:1px solid #000;width:260px;height:110px;padding:6px;font-size:12px">Signature / Stamp</div>`;
+  setTimeout(()=>window.print(),150);
+}
+
+// ---------- Excel ----------
+const HEAD=['Dispatch Date','VPL Number','Order Number','Expected Amount (Rs.)','Payment Received (Rs.)','Payment Date','Return Date','Automatic Status','Notes','Deadline Date','Days Open','Balance Due (Rs.)','Follow-up Status','Next Follow-up','Overdue No.','Audit No.','Deliery Charges'];
+const num=v=>v===''||v==null||isNaN(Number(v))?null:Number(v);
+function exportDay(){
+  const L=dayRecs();if(!L.length){toast('No parcels on this date');return}
+  const rows=L.map(r=>{
+    const dl=parseYmd(r.date);dl.setDate(dl.getDate()+30);
+    return [r.date,r.vpl,r.order,num(r.amt),'','','','',r.notes,ymd(dl),'','','','','','',num(r.del)];
+  });
+  const ws=XLSX.utils.aoa_to_sheet([HEAD,...rows]);
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Dispatch');
+  XLSX.writeFile(wb,'Dispatch_'+selDate+'.xlsx');
+}
+function appendMaster(inp){
+  const f=inp.files[0];inp.value='';if(!f)return;
+  if(!records.length){toast('No scanned records to add');return}
+  const rd=new FileReader();
+  rd.onload=e=>{
+    try{
+      const wb=XLSX.read(e.target.result,{type:'array',cellFormula:true,cellStyles:true,cellDates:true,bookVBA:true});
+      const ws=wb.Sheets['Dispatch'];if(!ws){alert('Sheet "Dispatch" not found in this file.');return}
+      const rng=XLSX.utils.decode_range(ws['!ref']);
+      const have=new Set();let last=0;
+      for(let r=1;r<=rng.e.r;r++){const c=ws[XLSX.utils.encode_cell({r,c:1})];
+        if(c&&c.v!==''&&c.v!=null){have.add(String(c.v).trim().toUpperCase());last=r}}
+      const fresh=records.filter(r=>!have.has(r.vpl)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+      if(!fresh.length){toast('All scanned VPLs already exist in the master file');return}
+      let row=last+1;
+      const put=(c,t,v,z)=>{const a=XLSX.utils.encode_cell({r:row,c});const cell=ws[a]||{};
+        delete cell.f;delete cell.F;cell.t=t;cell.v=v;if(z)cell.z=z;ws[a]=cell};
+      fresh.forEach(r=>{
+        put(0,'d',parseYmd(r.date),'dd\\-mmm\\-yyyy');
+        put(1,'s',r.vpl);
+        if(r.order)put(2,'s',r.order);
+        if(num(r.amt)!=null)put(3,'n',num(r.amt));
+        if(r.notes)put(8,'s',r.notes);
+        if(num(r.del)!=null)put(16,'n',num(r.del));
+        row++;
+      });
+      if(row-1>rng.e.r){rng.e.r=row-1;ws['!ref']=XLSX.utils.encode_range(rng)}
+      XLSX.writeFile(wb,'Pakistan_Post_Office2026_Updated.xlsx',{bookType:'xlsx',cellDates:true,cellStyles:true});
+      toast(fresh.length+' parcels added ('+(records.length-fresh.length)+' duplicates skipped)',4000);
+    }catch(err){alert('Could not update the Excel file: '+err.message)}
+  };
+  rd.readAsArrayBuffer(f);
+}
+
+// ---------- Backup ----------
+function backup(){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(records)],{type:'application/json'}));
+  a.download='guftagu_backup_'+ymd(new Date())+'.json';a.click();
+}
+function restore(inp){
+  const f=inp.files[0];inp.value='';if(!f)return;
+  const rd=new FileReader();rd.onload=e=>{
+    try{const d=JSON.parse(e.target.result);if(!Array.isArray(d))throw 0;
+      const ids=new Set(records.map(r=>r.id));d.forEach(r=>{if(r&&r.vpl&&!ids.has(r.id))records.push(r)});
+      store();render();toast('Backup restored')}catch(x){toast('Invalid backup file')}};
+  rd.readAsText(f);
+}
+
+// ---------- Init ----------
+if(!window.isSecureContext){const w=$('secWarn');w.classList.remove('hidden');
+  w.textContent='Camera needs HTTPS or localhost. On file:// the camera may be blocked. Typing numbers by hand still works.'}
+resetForm();render();
+</script>
+</body>
+</html>
